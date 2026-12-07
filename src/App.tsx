@@ -16,9 +16,10 @@ import packageJson from '../package.json'
 import { SJTSK_DEF, fetchAltitudeFromZbgis, wgs84ToJtsk } from '@shared/utils/geoUtils';
 import { tryUtmToWgs84, tryJtskToWgs84, worldToWgs84, getZbgisPointUrl } from "@shared/utils/coords";
 import type { ParsedCave, ViewerOptions, CaveSurface, StationLabel, Vec3, ViewerCameraSnapshot, ViewPreset } from '@shared/types';
+import type { DownloadedSurfaceTexture } from '@shared/utils/terrainExport';
 import type { TextureDownloadInspector } from '@shared/utils/XyzTileDownloader';
 import { clearBrowserTileCache } from '@shared/utils/tileCache';
-import { calculateVolumeAndProfile } from '@shared/utils/speleoAnalysis';
+import type { ProfileResult } from '@shared/utils/speleoAnalysis';
 import { calculateTectonics } from '@shared/utils/tectonics';
 import { getSjtskBoundsFromDtm } from '@shared/utils/surfaceBounds';
 import { createSurfaceTextureCalibrationFromSjtskBbox, parseSjtskBboxCalibrationText } from '@shared/utils/surfaceTextureCalibration';
@@ -75,6 +76,23 @@ const WELCOME_CHANGELOG = [
   {
     version: APP_VERSION,
     badge: 'Aktuálne',
+    group: 'Prístupnosť a rýchlejší štart',
+    items: [
+      'Prístupná príručka: fokus v dialógu, zatvorenie Escape a návrat fokusu',
+      'Kompas ovládateľný klávesnicou, opravený výber TIFF a preskočenie navigácie',
+      'Odložené načítanie 3D analýzy a GeoTIFF dekodéra na úvodnej stránke',
+    ],
+  },
+  {
+    version: '2.5.18',
+    group: 'Čitateľné kóty a export povrchu',
+    items: [
+      'Kóty vrstevníc majú stálu veľkosť a vyberajú sa z aktuálneho záberu',
+      'Výrazné farebné exporty GeoTIFF, JPG a Therion ZIP s manuálnym odkazom na stiahnutie',
+    ],
+  },
+  {
+    version: '2.4.22',
     group: 'Odstránenie SSAO a vyčistenie UI',
     items: [
       'Funkcia Ambient Occlusion (SSAO) úplne odstránená — nemala reálne využitie a stále pôsobila príliš tmavo',
@@ -1062,7 +1080,7 @@ export default function App() {
   const [cameraData, setCameraData] = useState<ViewerCameraSnapshot | null>(null)
   const [processingInfo, setProcessingInfo] = useState<string | null>(null)
   const [appStatus, setAppStatus] = useState<{ msg: string; type: 'info' | 'error' | 'success' | 'progress'; progress?: number } | null>(null)
-  const [downloadableTexture, setDownloadableTexture] = useState<{ dataUrl: string, bbox: string } | null>(null)
+  const [downloadableTexture, setDownloadableTexture] = useState<DownloadedSurfaceTexture | null>(null)
   const [textureDownloadInfo, setTextureDownloadInfo] = useState<TextureDownloadInspector | null>(null)
   const [isDmrDownloading, setIsDmrDownloading] = useState(false)
   const [lastDownloadedDmr, setLastDownloadedDmr] = useState<{
@@ -1091,7 +1109,9 @@ export default function App() {
   const [lidarKeepSelectionCount, setLidarKeepSelectionCount] = useState(0)
   const [lidarEditBusy, setLidarEditBusy] = useState(false)
   const [lidarEditRemovedCount, setLidarEditRemovedCount] = useState(0)
-  const [selectedSegmentProfile, setSelectedSegmentProfile] = useState<ReturnType<typeof calculateVolumeAndProfile> | null>(null)
+  const [selectedSegmentProfile, setSelectedSegmentProfile] = useState<ProfileResult | null>(null)
+  const currentCaveRef = useRef(cave)
+  currentCaveRef.current = cave
 
   const lidarWorkerRef = useRef<Worker | null>(null)
   const lidarMapWorkerRef = useRef<Worker | null>(null)
@@ -1514,6 +1534,7 @@ export default function App() {
 
   useEffect(() => {
     const handleGlobalKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || document.querySelector('dialog[open]')) return
       if (['INPUT', 'TEXTAREA', 'SELECT'].includes((e.target as HTMLElement)?.tagName)) return
       if (e.ctrlKey || e.altKey || e.metaKey) return
 
@@ -1654,7 +1675,7 @@ export default function App() {
     return result.removedCount;
   }, [cave, commitEditedLidarCave, lang, pushLidarUndoSnapshot]);
 
-  const selectLidarStrokePoints = useCallback((stroke: LidarScreenPoint[], existingMask?: Uint8Array | null) => {
+  const selectLidarStrokePoints = useCallback(async (stroke: LidarScreenPoint[], existingMask?: Uint8Array | null) => {
     if (!cave?.points || cave.pointCount === 0 || !cameraData) return null;
     const canvas = getActiveViewerCanvas();
     if (!canvas) return null;
@@ -1682,9 +1703,10 @@ export default function App() {
     }
 
     setLidarEditBusy(true);
-    window.requestAnimationFrame(() => {
+    window.requestAnimationFrame(async () => {
       try {
-        const selection = selectLidarStrokePoints(stroke, mode === 'keep' ? lidarKeepMaskRef.current : null);
+        const selection = await selectLidarStrokePoints(stroke, mode === 'keep' ? lidarKeepMaskRef.current : null);
+        if (currentCaveRef.current !== cave) return;
         if (!selection || selection.newlySelectedCount === 0) {
           setAppStatus({
             msg: lang === 'sk' ? 'Ťah neoznačil žiadne LiDAR body' : 'Brush stroke did not select any LiDAR points',
@@ -1714,11 +1736,17 @@ export default function App() {
             type: 'success',
           });
         }
+      } catch (error) {
+        setAppStatus({
+          msg: lang === 'sk' ? 'LiDAR editáciu sa nepodarilo spustiť' : 'Unable to start LiDAR editing',
+          type: 'error',
+        });
+        console.warn('Failed to select LiDAR points:', error);
       } finally {
         setLidarEditBusy(false);
       }
     });
-  }, [applyLidarMaskEdit, cameraData, lang, lidarEditBusy, selectLidarStrokePoints]);
+  }, [applyLidarMaskEdit, cameraData, cave, lang, lidarEditBusy, selectLidarStrokePoints]);
 
   const applyLidarKeepSelection = useCallback(() => {
     const mask = lidarKeepMaskRef.current;
@@ -2114,13 +2142,16 @@ export default function App() {
       };
     }
     
-    try {
-      const profile = calculateVolumeAndProfile(activeSegment, cave);
-      setSelectedSegmentProfile(profile);
-    } catch (e) {
+    let cancelled = false;
+    setSelectedSegmentProfile(null);
+    import('@shared/utils/speleoAnalysis').then(({ calculateVolumeAndProfile }) => {
+      if (!cancelled) setSelectedSegmentProfile(calculateVolumeAndProfile(activeSegment, cave));
+    }).catch(e => {
+      if (cancelled) return;
       console.warn("Failed to calculate segment profile:", e);
       setSelectedSegmentProfile(null);
-    }
+    });
+    return () => { cancelled = true; };
   }, [selectedStations, cave]);
 
   const handleSurfaceClick = useCallback((origX: number, origY: number, altitude: number, screenX: number, screenY: number, ctrlKey: boolean = false) => {
@@ -2774,6 +2805,8 @@ export default function App() {
               xy: yTarget[0] - oTarget[0],
               yy: yTarget[1] - oTarget[1]
             };
+            const utmZone = caveProj.match(/\+zone=(\d+)/)?.[1];
+            newSurface.epsg = caveProj === SJTSK_DEF ? 5514 : utmZone ? 32600 + Number(utmZone) : undefined;
             console.log('[TIFF] Reprojection successful:', newSurface.dtm.calib);
           } catch(e) {
             console.error('[TIFF] Failed to reproject:', e);
@@ -3281,7 +3314,7 @@ export default function App() {
     bytes > 1024 * 1024 ? (bytes / 1024 / 1024).toFixed(2) + ' MB' : (bytes / 1024).toFixed(1) + ' KB'
 
   const handleProcessingEnd = useCallback(() => setProcessingInfo(null), [])
-  const handleTextureReady = useCallback((dataUrl: string, bbox: string) => setDownloadableTexture({ dataUrl, bbox }), [])
+  const handleTextureReady = useCallback((texture: DownloadedSurfaceTexture) => setDownloadableTexture(texture), [])
   const handleSurfaceOffsetChange = useCallback((offset: Vec3) => setOpts(prev => ({ ...prev, surfaceOffset: offset })), [])
   const manualConnectionMemo = useMemo(() => {
     if (selectedStations.length !== 2 || !selectedStations[0] || !selectedStations[1] || !cave) return null
@@ -3375,7 +3408,15 @@ export default function App() {
 
   return (
     <>
+      {!isEmbedMode && (
+        <a className="skip-main" href="#main-content">
+          {lang === 'sk' ? 'Preskočiť na hlavný obsah' : 'Skip to main content'}
+        </a>
+      )}
       <style>{`
+        .skip-main { position:fixed; top:8px; left:8px; z-index:10000; padding:12px 16px; background:#0f172a; color:#fff; border:2px solid #38bdf8; border-radius:6px; transform:translateY(-200%); }
+        .skip-main:focus { transform:none; }
+        .welcome-main button:focus-visible, .compass-reset:focus-visible, .share-overlay button:focus-visible, .share-overlay a:focus-visible { outline:2px solid #38bdf8; outline-offset:3px; }
         @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap');
         @import url('https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200');
         :root {
@@ -3822,7 +3863,7 @@ export default function App() {
         {/* ── WELCOME ── */}
         {(appState === 'welcome' || appState === 'error') && (
           <div className="welcome">
-            <div className="welcome-main">
+            <main className="welcome-main" id="main-content" tabIndex={-1}>
               <div style={{ textAlign: 'center' }}>
                 <div className="logo-icon">🏔️</div>
                 <h1 className="logo-title" style={{ marginBottom: '0.2rem' }}>LochViewer v{APP_VERSION}</h1>
@@ -3837,8 +3878,6 @@ export default function App() {
                 onDragOver={e => { e.preventDefault(); setIsDragging(true) }}
                 onDragLeave={e => { e.preventDefault(); setIsDragging(false) }}
                 onClick={() => fileInputRef.current?.click()}
-                role="button" tabIndex={0}
-                onKeyDown={e => e.key === 'Enter' && fileInputRef.current?.click()}
               >
                 <span className="dz-icon">📂</span>
                 <p className="dz-title">{t('welcome.dzTitle')}</p>
@@ -3851,7 +3890,7 @@ export default function App() {
                 >
                   📁 {t('welcome.selectFile')}
                 </button>
-                <input ref={fileInputRef} type="file" aria-label={t('welcome.selectFile')} accept=".lox,.3d,.plt,.ply,.stl" onChange={e => {
+                <input ref={fileInputRef} type="file" aria-label={t('welcome.selectFile')} accept=".lox,.3d,.plt,.ply,.stl,.tif,.tiff" onChange={e => {
                   const f = e.target.files?.[0]; if (f) handleFile(f); e.target.value = ''
                 }} />
               </div>
@@ -3915,7 +3954,7 @@ export default function App() {
                   </button>
                 </div>
               </div>
-            </div>
+            </main>
 
             {/* Scrollable Changelog Sidebar */}
             <div className="welcome-sidebar">
@@ -3944,7 +3983,7 @@ export default function App() {
 
         {/* ── LOADING ── */}
         {appState === 'loading' && (
-          <div className="loading-screen">
+          <main className="loading-screen" id="main-content" tabIndex={-1} aria-live="polite">
             <div className="load-icon">⛏️</div>
             <div>
               <div className="load-title">
@@ -3956,7 +3995,7 @@ export default function App() {
               <div className="prog-bar" style={{ width: `${progress}%` }} />
             </div>
             <div className="prog-pct">{progress}%</div>
-          </div>
+          </main>
         )}
 
         {/* ── VIEWER ── */}
@@ -4055,7 +4094,7 @@ export default function App() {
             </div>
             )}
 
-            <div className="viewer-body">
+            <main className="viewer-body" id="main-content" tabIndex={-1} aria-label={lang === 'sk' ? '3D model a ovládanie' : '3D model and controls'}>
               <div className="canvas-wrap" style={isEmbedMode ? { paddingTop: 36 } : undefined}>
                 <Suspense fallback={
                   <div className="loading-overlay">
@@ -4226,7 +4265,7 @@ export default function App() {
               altitudeMode={opts.altitudeMode}
             />
             <ProcessingOverlay info={processingInfo} lang={lang} />
-          </div>
+          </main>
         </div>
       )}
     </div>

@@ -1,4 +1,5 @@
-import React, { useState, useMemo } from 'react'
+import React, { useState, useMemo, useEffect, useRef, useId } from 'react'
+import { createPortal } from 'react-dom'
 import packageJson from '../../../package.json'
 
 export interface HelpModalProps {
@@ -17,15 +18,55 @@ export const HelpModal: React.FC<HelpModalProps> = ({
   const [lang, setLang] = useState<'sk' | 'en'>(initialLang === 'sk' ? 'sk' : 'en')
   const [activeTab, setActiveTab] = useState<TabKey>('basics')
   const [searchQuery, setSearchQuery] = useState('')
+  const dialogRef = useRef<HTMLDialogElement>(null)
+  const closeRef = useRef<HTMLButtonElement>(null)
+  const titleId = useId()
+
+  useEffect(() => {
+    if (!isOpen) return
+    const dialog = dialogRef.current
+    if (!dialog) return
+    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    dialog.showModal()
+    closeRef.current?.focus()
+    return () => {
+      dialog.close()
+      if (opener?.isConnected) opener.focus()
+    }
+  }, [isOpen])
 
   if (!isOpen) return null
 
   const isSk = lang === 'sk'
 
-  return (
-    <div 
+  return createPortal(
+    <dialog
+      ref={dialogRef}
+      aria-labelledby={titleId}
+      lang={isSk ? 'sk' : 'en'}
       className="share-overlay"
-      style={{ zIndex: 9999, display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+      style={{ zIndex: 9999, display: 'flex', alignItems: 'center', justifyContent: 'center', margin: 0, padding: 0, border: 0, width: '100vw', height: '100dvh', maxWidth: 'none', maxHeight: 'none' }}
+      onCancel={e => { e.preventDefault(); onClose() }}
+      onKeyDown={e => {
+        if (e.key === 'Escape') {
+          e.preventDefault()
+          e.stopPropagation()
+          onClose()
+          return
+        }
+        if (e.key !== 'Tab') return
+        const controls = Array.from(e.currentTarget.querySelectorAll<HTMLElement>('button, a[href], input, select, textarea, [tabindex="0"]'))
+          .filter(node => !node.hasAttribute('disabled') && node.getClientRects().length > 0)
+        const first = controls[0]
+        const last = controls[controls.length - 1]
+        if (e.shiftKey && document.activeElement === first) {
+          e.preventDefault()
+          last?.focus()
+        } else if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault()
+          first?.focus()
+        }
+      }}
       onClick={onClose}
     >
       <div 
@@ -48,6 +89,7 @@ export const HelpModal: React.FC<HelpModalProps> = ({
         {/* Header */}
         <div style={{
           padding: '16px 20px',
+          flexShrink: 0,
           background: 'rgba(15, 23, 42, 0.95)',
           borderBottom: '1px solid rgba(255, 255, 255, 0.08)',
           display: 'flex',
@@ -57,7 +99,7 @@ export const HelpModal: React.FC<HelpModalProps> = ({
           <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
             <span style={{ fontSize: '20px' }}>📖</span>
             <div>
-              <h2 style={{ margin: 0, fontSize: '16px', fontWeight: 800, color: '#f8fafc', letterSpacing: '0.02em' }}>
+              <h2 id={titleId} style={{ margin: 0, fontSize: '16px', fontWeight: 800, color: '#f8fafc', letterSpacing: '0.02em' }}>
                 {isSk ? 'LochViewer — Používateľská príručka' : 'LochViewer — User Guide'}
               </h2>
               <span style={{ fontSize: '11px', color: '#94a3b8' }}>
@@ -103,6 +145,9 @@ export const HelpModal: React.FC<HelpModalProps> = ({
 
             {/* Close Button */}
             <button
+              ref={closeRef}
+              type="button"
+              aria-label={isSk ? 'Zavrieť príručku' : 'Close user guide'}
               onClick={onClose}
               style={{
                 background: 'rgba(239, 68, 68, 0.15)',
@@ -128,6 +173,7 @@ export const HelpModal: React.FC<HelpModalProps> = ({
         {/* Tab Navigation */}
         <div style={{
           display: 'flex',
+          flexShrink: 0,
           overflowX: 'auto',
           background: 'rgba(30, 41, 59, 0.4)',
           borderBottom: '1px solid rgba(255, 255, 255, 0.06)',
@@ -162,6 +208,7 @@ export const HelpModal: React.FC<HelpModalProps> = ({
                   alignItems: 'center',
                   gap: '6px',
                   whiteSpace: 'nowrap',
+                  flexShrink: 0,
                   transition: 'all 0.15s'
                 }}
               >
@@ -177,6 +224,7 @@ export const HelpModal: React.FC<HelpModalProps> = ({
           padding: '24px',
           overflowY: 'auto',
           flex: 1,
+          minHeight: 0,
           color: '#e2e8f0',
           fontSize: '13px',
           lineHeight: '1.6'
@@ -184,6 +232,9 @@ export const HelpModal: React.FC<HelpModalProps> = ({
           {activeTab === 'basics' && (
             <div>
               <h3 style={{ color: '#60a5fa', marginTop: 0 }}>📁 {isSk ? 'Podporované formáty & Spustenie' : 'Supported Formats & Loading'}</h3>
+              <p>{isSk
+                ? 'Klávesnica: prvý Tab ponúkne preskočenie na hlavný obsah. Výber súboru (vrátane .tif/.tiff) a kompas aktivujete Enterom alebo medzerníkom. V príručke Tab/Shift+Tab prechádza jej ovládaním; Escape ju zavrie a vráti fokus na otvárajúce tlačidlo alebo mobilné menu. Skratky modelu sú počas dialógu pozastavené.'
+                : 'Keyboard: the first Tab offers a skip to main content. Activate the file picker (including .tif/.tiff) and compass with Enter or Space. Within this guide, Tab/Shift+Tab cycle through its controls; Escape closes it and restores focus to the opener or mobile menu. Model shortcuts pause while a dialog is open.'}</p>
               <p>
                 {isSk 
                   ? 'LochViewer spracováva 3D dáta priamo v prehliadači prostredníctvom WebGL a paralelných Web Workerov (100% lokálne a bezpečne bez odosielania na externé servery).'
@@ -377,12 +428,15 @@ export const HelpModal: React.FC<HelpModalProps> = ({
                   : 'Official Slovak Geodetic Institute (GKÚ ZBGIS) WMS integration, Mapbox 3D satellite surfaces (loaded only when terrain is enabled), and 0.5m 3D cave-to-surface position calibration.'}
               </p>
               <ul style={{ paddingLeft: '18px', fontSize: '12px', color: '#cbd5e1' }}>
+                <li>{isSk ? 'Ak sa export automaticky nestiahne, použite odkaz „Stiahnuť pripravený súbor“ pod exportnými tlačidlami. Panel vysvetlí aj dôvod vypnutých tlačidiel (CRS, výrez alebo textúra).' : 'If an export does not download automatically, use “Download prepared file” below the export buttons. The panel also explains disabled controls (CRS, crop or texture).'}</li>
                 <li><strong>{isSk ? 'Sťahovanie DMR 5.0 (LiDAR GKÚ SR)' : 'DMR 5.0 Download (GKÚ LiDAR)'}</strong>: {isSk ? 'Priame stiahnutie 1-metrového výškového modelu reliéfu SR zo štátnej služby INSPIRE OGC WCS 2.0.1 (výsek 500 m až 10 km s krokom po 500 m) pre modely bez povrchu aj s možnosťou exportu .tif a .tfw súborov.' : 'Direct download of 1-meter Slovak digital elevation model from national INSPIRE OGC WCS 2.0.1 (tile 500 m to 10 km in 500 m steps) for caves without surface, with optional export of .tif and .tfw files.'}</li>
+                <li><strong>{isSk ? 'Export orezaného povrchu' : 'Cropped surface export'}</strong>: {isSk ? 'Povrch & terén → Export povrchu: GeoTIFF s aktuálnymi výškami, JPG (tieňovaný reliéf alebo textúra) alebo Therion ZIP (TH + TXT + JPG, JGW a README SK/EN). Výrez určujú stĺpce/riadky od nuly, nezávisle od 3D rezu. Potvrďte CRS; výber EPSG nie je reprojekcia. Natočená mriežka sa prevzorkuje do vnútorného obdĺžnika. JPG/Therion používajú štvorcové pixely; okraje sa môžu orezať. Therion vyžaduje úplné výšky a pôvodné zdroje jaskyne. Posun povrchu sa zachová, posun jaskyne nie.' : 'Surface & Terrain → Export surface: current-height GeoTIFF, JPG (hillshade or texture), or Therion ZIP (TH + TXT + JPG, JGW and SK/EN READMEs). Crop uses zero-based columns/rows independently of 3D clipping. Confirm CRS; selecting EPSG is not reprojection. Rotated grids are resampled to an inscribed rectangle. JPG/Therion use square pixels; edges may be trimmed. Therion requires complete elevations and original cave sources. Surface offset is included; cave offset is not.'}</li>
                 <li><strong>{isSk ? 'Výškový systém Bpv & kvázigeoid' : 'Bpv Height Datum & Quasigeoid'}</strong>: {isSk ? 'Automatická transformácia z elipsoidických výšok INSPIRE ETRS89 na Baltský systém po vyrovnaní (Bpv) cez presný slovenský model kvázigeoidu (odpočet odchýlky cca 41 až 45 m). K dispozícii je prepínač na surové ETRS89 dáta.' : 'Automatic reduction from INSPIRE ETRS89 ellipsoidal heights to Baltic 1957 sea-level heights (Bpv) using the national quasigeoid model (subtracting undulation of ~41 to 45 m). Raw ETRS89 heights remain selectable.'}</li>
                 <li><strong>{isSk ? 'Detekcia CRS jaskyne a sever' : 'Cave CRS Detection & North'}</strong>: {isSk ? 'Automatické rozpoznanie súradnicového systému jaskyne (S-JTSK Křovák, GPS UTM 34N/35N, WGS-84, lokálne zameranie) s korekciou meridiánovej konvergencie a presným usadením vchodu.' : 'Automatic detection of survey reference frame (S-JTSK Křovák, GPS UTM 34N/35N, WGS-84, local relative survey) with meridian convergence alignment and entrance anchoring.'}</li>
                 <li><strong>{isSk ? 'Zjednotené vrstevnice a textúra' : 'Unified Contours & Texture'}</strong>: {isSk ? 'Vrstevnice sú integrované do jedného riadku s priamou voľbou farieb pre tenké a hrubé čiary spolu s prepínačom zapnutia; textúra (JPG/PNG) je umiestnená na konci nastavení.' : 'Contours are unified into a single row with direct color pickers for thin base and thick major lines alongside the toggle switch; texture (JPG/PNG) is positioned as the final terrain option.'}</li>
                 <li><strong>{isSk ? 'Priehľadnosť povrchu' : 'Surface Opacity'}</strong>: {isSk ? 'Vyhradený posuvník priehľadnosti pre tieňovaný terén a výškovú sieť bez nutnosti textúry.' : 'Dedicated opacity slider for shaded relief and height network.'}</li>
-                <li><strong>{isSk ? 'Kóty vrstevníc a 60 FPS optimalizácia' : 'Contour Altitudes & 60 FPS Motion'}</strong>: {isSk ? 'Dvojitá 2D detekcia výšok s optimalizovaným renderingom. Počas pohybu kamery sa DOM kóty dočasne skryjú a čiary využívajú odľahčený zdieľaný MeshBasicMaterial s hardvérovým cullingom pre okamžitú odozvu a garantovaných 60 FPS.' : 'Dual-axis elevation detection with optimized rendering. During camera motion, DOM labels are deferred and contour lines utilize a lightweight shared MeshBasicMaterial with hardware culling for instant response and guaranteed 60 FPS.'}</li>
+                <li><strong>{isSk ? 'Kóty vrstevníc' : 'Contour altitudes'}</strong>: {isSk ? 'V detailoch terénu zapnite „Zobraziť výšky“ pri zapnutých vrstevniciach. Kóty majú stálu čitateľnú veľkosť aj po oddialení, vyberajú sa v aktuálnom zábere bez prekrývania a započítajú posun povrchu. Počas pohybu sa skryjú a po zastavení obnovia.' : 'Enable “Show altitudes” in terrain details with contours enabled. Labels keep a readable screen size when zoomed out, use non-overlapping positions in the current viewport and include the surface offset. They hide during motion and return after settling.'}</li>
+                <li>{isSk ? 'Exportné tlačidlá s ikonami: modrý GeoTIFF, fialový JPG, jantárový Therion ZIP a zelené stiahnutie pripraveného súboru.' : 'Export buttons with icons: blue GeoTIFF, purple JPG, amber Therion ZIP and green prepared-file download.'}</li>
                 <li><strong>{isSk ? 'Stabilná priehľadnosť' : 'Persistent Transparency'}</strong>: {isSk ? 'Priehľadnosť povrchu terénu aj stien ostáva trvalo aktívna aj počas otáčania kamery bez preblikávania.' : 'Surface and wall transparency remains active during camera movement without flipping to opaque.'}</li>
                 <li><strong>{isSk ? 'Okamžitá odozva' : 'Instant 60 FPS'}</strong>: {isSk ? 'On-demand WebGL vykresľovanie s bleskovou 180 ms stabilizáciou šetrí CPU/GPU batériu a zabezpečuje plynulý beh.' : 'On-demand WebGL render loop with 180 ms idle settling minimizes CPU/GPU load while delivering 60 FPS.'}</li>
               </ul>
@@ -404,6 +458,7 @@ export const HelpModal: React.FC<HelpModalProps> = ({
         {/* Footer */}
         <div style={{
           padding: '12px 20px',
+          flexShrink: 0,
           background: 'rgba(15, 23, 42, 0.95)',
           borderTop: '1px solid rgba(255, 255, 255, 0.08)',
           display: 'flex',
@@ -424,6 +479,7 @@ export const HelpModal: React.FC<HelpModalProps> = ({
           </button>
         </div>
       </div>
-    </div>
+    </dialog>,
+    document.body
   )
 }

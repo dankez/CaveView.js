@@ -61,7 +61,10 @@ export const CompassRose: React.FC<CompassRoseProps> = ({
   const needleRotation = -headingDeg
 
   return (
-    <div
+    <button
+      type="button"
+      className="compass-reset"
+      aria-label={lang === 'sk' ? 'Vyrovnať na sever' : 'Reset North'}
       onClick={handleClick}
       title={lang === 'sk' ? `Azimut: ${Math.round(headingDeg)}° (${cardinalLabel}) • Kliknutím vyrovnať na Sever` : `Heading: ${Math.round(headingDeg)}° (${cardinalLabel}) • Click to reset North`}
       style={{
@@ -70,6 +73,8 @@ export const CompassRose: React.FC<CompassRoseProps> = ({
         position: 'relative',
         cursor: 'pointer',
         userSelect: 'none',
+        padding: 0,
+        color: 'inherit',
         display: 'flex',
         flexDirection: 'column',
         alignItems: 'center',
@@ -166,6 +171,6 @@ export const CompassRose: React.FC<CompassRoseProps> = ({
       >
         {`${Math.round(headingDeg).toString().padStart(3, '0')}° ${cardinalLabel}`}
       </div>
-    </div>
+    </button>
   )
 }

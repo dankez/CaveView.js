@@ -103,6 +103,7 @@ export function NavigationSidebar({
     closeRef.current?.focus()
 
     const onKeyDown = (event: KeyboardEvent) => {
+      if (document.querySelector('dialog[open]')) return
       if (event.key === 'Escape') {
         event.preventDefault()
         event.stopPropagation()
